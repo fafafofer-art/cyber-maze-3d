@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>MAZE 3D: CYBER-LEGACY ULTIMATE</title>
+    <style>
+        body { margin: 0; background: #000; color: #0ff; font-family: 'Courier New', monospace; overflow: hidden; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        #hud { position: absolute; top: 20px; left: 20px; background: rgba(10, 0, 20, 0.9); padding: 15px; border: 1px solid #0ff; box-shadow: 0 0 15px #0ff; z-index: 100; }
+        #timer-box { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(20, 0, 40, 0.9); padding: 10px 30px; border: 2px solid #f0f; color: #f0f; font-size: 2em; font-weight: bold; text-shadow: 0 0 10px #f0f; z-index: 100; min-width: 200px; text-align: center; }
+        #minimap { position: absolute; bottom: 20px; right: 20px; width: 180px; height: 180px; background: #000; border: 2px solid #0ff; box-shadow: 0 0 10px #0ff; z-index: 100; }
+        #start-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; color: #0ff; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 200; cursor: pointer; text-align: center; }
+        .win-glow { animation: pulse 1.5s infinite; text-shadow: 0 0 20px #f0f; }
+        @keyframes pulse { 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body>
+
+<div id="start-screen">
+    <h1 class="win-glow" style="font-size: 3em;">CYBER-MAZE v7.0</h1>
+    <p>CLIQUE PARA INICIALIZAR NÚCLEO DE ÁUDIO E VÍDEO</p>
+    <small>[ W,A,S,D: MOVER | SHIFT: TURBO | ESPAÇO: PULAR ]</small>
+</div>
+
+<div id="timer-box">CORE: <span id="timer">90</span>s</div>
+
+<div id="hud">
+    <div><b>NODE:</b> <span id="lvl">1-1</span></div>
+    <div><b>PONTOS:</b> <span id="pts">0</span></div>
+    <div><b>RECORDE:</b> <span id="best">0</span></div>
+    <hr style="border:0; border-top:1px solid #0ff; margin: 10px 0;">
+    <small id="status">SISTEMA OPERATIVO</small>
+</div>
+
+<canvas id="minimap"></canvas>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const mCanvas = document.getElementById('minimap');
+    const mCtx = mCanvas.getContext('2d');
+
+    // --- ÁUDIO SINTETIZADO ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playBeep(f, d, v, t='sine') {
+        try {
+            const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+            o.type = t; o.frequency.setValueAtTime(f, audioCtx.currentTime);
+            g.gain.setValueAtTime(v, audioCtx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + d);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(); o.stop(audioCtx.currentTime + d);
+        } catch(e){}
+    }
+
+    // --- LÓGICA DO JOGO ---
+    const mapSize = 40;
+    let map = [], player = { x: 1.5, y: 1.5, dir: 0, z: 0, vz: 0, score: 0, lvl: 1, sub: 1 }, timeLeft = 90, keys = {};
+    let active = false, hiScore = localStorage.getItem('maze_hi') || 0;
+
+    function generateMap() {
+        map = Array(mapSize).fill().map((_, y) => 
+            Array(mapSize).fill().map((_, x) => (x===0 || x===mapSize-1 || y===0 || y===mapSize-1 || Math.random() > 0.82) ? 1 : 0)
+        );
+        for(let i=0; i<3; i++) for(let j=0; j<3; j++) map[i][j] = 0;
+        map[mapSize-2][mapSize-2] = 2; // Saída
+        for(let k=0; k<15; k++){
+            let rx = Math.floor(Math.random()*mapSize), ry = Math.floor(Math.random()*mapSize);
+            if(map[ry][rx] === 0) map[ry][rx] = 3; // Itens de Tempo
+        }
+        timeLeft = 90;
+        document.getElementById('best').innerText = hiScore;
+    }
+
+    document.getElementById('start-screen').onclick = () => {
+        document.getElementById('start-screen').style.display = 'none';
+        if(audioCtx.state === 'suspended') audioCtx.resume();
+        active = true; generateMap(); loop();
+        setInterval(() => { if(active && timeLeft > 0) timeLeft--; }, 1000);
+    };
+
+    window.onkeydown = e => { 
+        keys[e.code] = true; 
+        if(e.code === 'Space' && player.z === 0) { player.vz = 0.15; playBeep(150, 0.1, 0.05); }
+    };
+    window.onkeyup = e => keys[e.code] = false;
+
+    function update() {
+        const moveSpeed = keys['ShiftLeft'] ? 0.12 : 0.07;
+        if(keys['KeyA'] || keys['ArrowLeft']) player.dir -= 0.05;
+        if(keys['KeyD'] || keys['ArrowRight']) player.dir += 0.05;
+
+        let dx = Math.cos(player.dir) * moveSpeed, dy = Math.sin(player.dir) * moveSpeed;
+        if(keys['KeyW'] || keys['ArrowUp']) {
+            if(map[Math.floor(player.y)][Math.floor(player.x + dx*2)] === 0 || map[Math.floor(player.y)][Math.floor(player.x + dx*2)] >= 2) player.x += dx;
+            if(map[Math.floor(player.y + dy*2)][Math.floor(player.x)] === 0 || map[Math.floor(player.y + dy*2)][Math.floor(player.x)] >= 2) player.y += dy;
+        }
+
+        // Pulo
+        player.z += player.vz;
+        if(player.z > 0) player.vz -= 0.01; else { player.z = 0; player.vz = 0; }
+
+        let cx = Math.floor(player.x), cy = Math.floor(player.y);
+        if(map[cy][cx] === 3) { map[cy][cx] = 0; timeLeft += 5; player.score += 50; playBeep(880, 0.1, 0.1); }
+        if(map[cy][cx] === 2) { 
+            player.score += (200 + timeLeft);
+            if(player.score > hiScore) { hiScore = player.score; localStorage.setItem('maze_hi', hiScore); }
+            player.sub++; if(player.sub > 3){ player.sub=1; player.lvl++; }
+            playBeep(440, 0.5, 0.2, 'square'); generateMap(); player.x=1.5; player.y=1.5;
+        }
+    }
+
+    function drawMinimap() {
+        mCanvas.width = 180; mCanvas.height = 180;
+        const cs = 180 / mapSize;
+        for(let y=0; y<mapSize; y++) for(let x=0; x<mapSize; x++) {
+            if(map[y][x] === 1) mCtx.fillStyle = '#044';
+            else if(map[y][x] === 2) mCtx.fillStyle = '#f0f';
+            else if(map[y][x] === 3) mCtx.fillStyle = '#ff0';
+            else continue;
+            mCtx.fillRect(x*cs, y*cs, cs-1, cs-1);
+        }
+        mCtx.fillStyle = '#fff'; mCtx.fillRect(player.x*cs-1, player.y*cs-1, 3, 3);
+    }
+
+    function render3D() {
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        ctx.fillStyle = '#0a000a'; ctx.fillRect(0, 0, canvas.width, canvas.height/2);
+        ctx.fillStyle = '#020005'; ctx.fillRect(0, canvas.height/2, canvas.width, canvas.height/2);
+
+        const res = 2, numRays = canvas.width / res, fov = Math.PI / 3;
+        for(let i=0; i<numRays; i++) {
+            let angle = (player.dir - fov/2) + (i/numRays)*fov;
+            let dist = 0, hit = 0, side = 0, eyeX = Math.cos(angle), eyeY = Math.sin(angle);
+            while(hit === 0 && dist < 15) {
+                dist += 0.05;
+                let tx = Math.floor(player.x + eyeX*dist), ty = Math.floor(player.y + eyeY*dist);
+                if(tx<0 || tx>=mapSize || ty<0 || ty>=mapSize) { hit=1; dist=15; }
+                else if(map[ty][tx] > 0) { 
+                    hit = map[ty][tx];
+                    side = (Math.abs((player.x + eyeX*dist) % 1) > 0.97) ? 0.7 : 1;
+                }
+            }
+            let h = canvas.height / (dist * Math.cos(angle - player.dir) + 0.1);
+            let s = Math.max(0, 255 - (dist * 18)) * side;
+            ctx.fillStyle = hit === 1 ? `rgb(0, ${s}, ${s})` : (hit === 2 ? `rgb(${s}, 0, ${s})` : `rgb(${s}, ${s}, 0)`);
+            ctx.fillRect(i*res, (canvas.height - h)/2 + (player.z * canvas.height), res, h);
+        }
+    }
+
+    function loop() {
+        if(!active) return;
+        update(); render3D(); drawMinimap();
+        document.getElementById('timer').innerText = timeLeft;
+        document.getElementById('lvl').innerText = `${player.lvl}-${player.sub}`;
+        document.getElementById('pts').innerText = player.score;
+        requestAnimationFrame(loop);
+    }
+</script>
+</body>
+</html>
